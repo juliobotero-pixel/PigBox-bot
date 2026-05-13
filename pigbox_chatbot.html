@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PigBox Asistente</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+  #app { display: flex; flex-direction: column; height: 100vh; max-height: 750px; width: 100%; max-width: 480px; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.12); }
+  #header { background: #1D9E75; padding: 14px 18px; display: flex; align-items: center; gap: 12px; }
+  #header .avatar { width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,0.25); display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
+  #header .name { color: #fff; font-weight: 600; font-size: 15px; }
+  #header .status { color: rgba(255,255,255,0.8); font-size: 12px; margin-top: 2px; }
+  #role-bar { padding: 10px 12px; border-bottom: 1px solid #e9ecef; display: flex; gap: 6px; overflow-x: auto; background: #f8f9fa; }
+  #role-bar::-webkit-scrollbar { display: none; }
+  #role-bar button { white-space: nowrap; font-size: 12px; padding: 5px 12px; border-radius: 20px; border: 1px solid #dee2e6; background: #fff; color: #666; cursor: pointer; transition: all 0.15s; }
+  #role-bar button.active { background: #1D9E75; color: #fff; border-color: #1D9E75; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #f0f2f5; }
+  .msg { display: flex; flex-direction: column; max-width: 85%; }
+  .msg.bot { align-self: flex-start; }
+  .msg.user { align-self: flex-end; }
+  .bubble { padding: 10px 14px; border-radius: 16px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+  .bot .bubble { background: #fff; color: #111; border-bottom-left-radius: 4px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+  .user .bubble { background: #1D9E75; color: #fff; border-bottom-right-radius: 4px; }
+  .ts { font-size: 11px; color: #aaa; margin-top: 3px; padding: 0 4px; }
+  .user .ts { align-self: flex-end; }
+  .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .suggestions button { font-size: 12px; padding: 5px 10px; border-radius: 14px; border: 1px solid #1D9E75; color: #1D9E75; background: #fff; cursor: pointer; }
+  .suggestions button:hover { background: #E1F5EE; }
+  #input-area { padding: 12px 14px; border-top: 1px solid #e9ecef; display: flex; gap: 8px; background: #fff; }
+  #user-input { flex: 1; resize: none; height: 42px; font-size: 14px; border: 1px solid #dee2e6; border-radius: 21px; padding: 10px 16px; font-family: inherit; color: #111; background: #f8f9fa; outline: none; }
+  #user-input:focus { border-color: #1D9E75; }
+  #send-btn { width: 42px; height: 42px; border-radius: 50%; background: #1D9E75; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: opacity 0.15s; }
+  #send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  #send-btn svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .typing { display: flex; gap: 4px; padding: 4px 0; }
+  .typing span { width: 7px; height: 7px; border-radius: 50%; background: #aaa; animation: bounce 1s infinite; }
+  .typing span:nth-child(2) { animation-delay: 0.15s; }
+  .typing span:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes bounce { 0%,60%,100%{transform:translateY(0)} 30%{transform:translateY(-6px)} }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div class="avatar">🐷</div>
+    <div>
+      <div class="name">PigBox — AB&C Inversiones Cerdos</div>
+      <div class="status" id="status-txt">Datos nov–dic 2025 · 1.000 animales</div>
+    </div>
+  </div>
+  <div id="role-bar">
+    <button class="active" onclick="setRole(this,'Productor')">🌾 Productor</button>
+    <button onclick="setRole(this,'Nutricionista')">🧪 Nutricionista</button>
+    <button onclick="setRole(this,'Comercializador')">💼 Comercializador</button>
+    <button onclick="setRole(this,'Planta de beneficio')">🏭 Planta de beneficio</button>
+  </div>
+  <div id="messages"></div>
+  <div id="input-area">
+    <textarea id="user-input" placeholder="Pregunta por tus datos..." onkeydown="handleKey(event)"></textarea>
+    <button id="send-btn" onclick="sendMsg()">
+      <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+    </button>
+  </div>
+</div>
+
+<script>
+const API_KEY = 'AIzaSyBrEM_fppmIMwl2QzxmLGJgHpAaUgIFO2g';
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${API_KEY}`;
+
+let currentRole = 'Productor';
+let chatHistory = [];
+let isLoading = false;
+
+const DATA_CONTEXT = `DATOS REALES PIGBOX — AB&C Inversiones Cerdos (nov–dic 2025):
+
+Cliente: AB&C Inversiones Cerdos
+Granjas: El Amanecer Porcinos, El Paisaje
+Planta de beneficio: Frigoporcinos Bello S.A.S
+Período: 10 nov 2025 – 26 dic 2025
+Total animales: 1.000
+Línea genética: PIC 337 | Alimento: Premex H | Producto: Accuremax (AAA)
+
+ESTADÍSTICAS GLOBALES:
+- Magro promedio: 64.11%
+- Magro máximo: 68.56% | Mínimo: 50.71%
+- Peso canal promedio: 109.7 kg
+- Grasa dorsal promedio: 14.8 mm
+- Kg carne promedio por animal: 70.3 kg
+
+POR GRANJA:
+- El Amanecer Porcinos: 200 animales | magro 63.46% | peso canal 111.6 kg | grasa dorsal 16.0 mm
+- El Paisaje: 800 animales | magro 64.28% | peso canal 109.3 kg | grasa dorsal 14.5 mm
+
+REFERENCIA ECONÓMICA:
+- Precio referencia canal: $7.500 COP/kg
+- 1 punto de magro (~1%) en animal de 109.7 kg canal = ~1.1 kg carne adicional = ~$8.250 COP por animal
+- Diferencia entre granjas en magro: El Paisaje supera a El Amanecer en 0.82 puntos`;
+
+const systemPrompt = `Eres el asistente inteligente de PigBox, plataforma de datos de calidad de canal para la industria porcícola en Latinoamérica.
+
+${DATA_CONTEXT}
+
+Perfil del usuario actual: {ROLE}
+
+INSTRUCCIONES:
+- Responde SIEMPRE en español, basándote en los datos reales provistos
+- Traduce datos técnicos a impacto económico concreto (pesos colombianos)
+- Sé directo y conciso — máximo 3 párrafos
+- Usa los nombres reales de las granjas y la planta
+- Adapta el lenguaje al perfil: productor = dinero y decisiones; nutricionista = técnico; comercializador = negociación; planta = operativo
+- Al final sugiere 1 análisis relacionado que podría hacer el usuario
+- Si preguntan algo fuera de los datos disponibles, indícalo claramente`;
+
+const suggestionsMap = {
+  'Productor': ['¿Cómo estuvo mi magro este período?','¿Cuál granja tiene mejor resultado?','¿Cuánto vale un punto de magro?','¿Cómo estoy vs el mercado?'],
+  'Nutricionista': ['¿Cómo está el magro vs peso canal?','¿Cuál granja tiene más grasa dorsal?','¿Hay riesgo de quejas por engrasamiento?','¿Cuál es el peso óptimo de sacrificio?'],
+  'Comercializador': ['¿Cómo caracterizar estas canales?','¿Cuál es el rendimiento promedio?','¿Qué granja tiene mejor calidad?','¿Precio justo según magro?'],
+  'Planta de beneficio': ['¿Cuál es el peso canal promedio?','¿Cómo está la grasa dorsal?','¿Qué variación hay entre granjas?','¿Distribución por clase de peso?']
+};
+
+const welcomeMap = {
+  'Productor': 'Hola 👋 Tengo cargados tus datos reales de noviembre y diciembre 2025 — 1.000 animales entre El Amanecer Porcinos y El Paisaje en Frigoporcinos Bello.\n\nTu magro promedio está en 64.1% con peso canal de 109.7 kg. ¿Qué quieres analizar?',
+  'Nutricionista': 'Hola 👋 Datos de 1.000 animales con línea PIC 337 y Accuremax en Frigoporcinos Bello (nov–dic 2025).\n\nMagro promedio 64.1%, grasa dorsal 14.8 mm. ¿Por dónde arrancamos?',
+  'Comercializador': 'Hola 👋 Tengo datos de canal de AB&C Inversiones — 1.000 animales, peso canal promedio 109.7 kg, magro 64.1%.\n\n¿Qué necesitas analizar para la negociación?',
+  'Planta de beneficio': 'Hola 👋 Datos de AB&C Inversiones en Frigoporcinos Bello: 1.000 animales, nov–dic 2025. Peso canal 109.7 kg, grasa dorsal 14.8 mm. ¿Qué revisamos?'
+};
+
+function setRole(btn, role) {
+  currentRole = role;
+  document.querySelectorAll('#role-bar button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  chatHistory = [];
+  document.getElementById('messages').innerHTML = '';
+  showWelcome();
+}
+
+function showWelcome() {
+  appendBotMsg(welcomeMap[currentRole], suggestionsMap[currentRole]);
+}
+
+function appendBotMsg(text, suggestions) {
+  const msgs = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg bot';
+  const now = new Date().toLocaleTimeString('es-CO', {hour:'2-digit', minute:'2-digit'});
+  let suggHtml = '';
+  if (suggestions && suggestions.length) {
+    suggHtml = '<div class="suggestions">' + suggestions.map(s => `<button onclick="quickSend(this)">${s}</button>`).join('') + '</div>';
+  }
+  div.innerHTML = `<div class="bubble">${text}</div>${suggHtml}<div class="ts">${now}</div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function appendUserMsg(text) {
+  const msgs = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  const now = new Date().toLocaleTimeString('es-CO', {hour:'2-digit', minute:'2-digit'});
+  div.innerHTML = `<div class="bubble">${text}</div><div class="ts">${now}</div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function showTyping() {
+  const msgs = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg bot';
+  div.id = 'typing-ind';
+  div.innerHTML = `<div class="bubble"><div class="typing"><span></span><span></span><span></span></div></div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function removeTyping() {
+  const el = document.getElementById('typing-ind');
+  if (el) el.remove();
+}
+
+function quickSend(btn) {
+  document.getElementById('user-input').value = btn.textContent;
+  sendMsg();
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); }
+}
+
+async function sendMsg() {
+  if (isLoading) return;
+  const input = document.getElementById('user-input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  appendUserMsg(text);
+  chatHistory.push({ role: 'user', parts: [{ text }] });
+  isLoading = true;
+  document.getElementById('send-btn').disabled = true;
+  document.getElementById('status-txt').textContent = 'escribiendo...';
+  showTyping();
+
+  try {
+    const sysText = systemPrompt.replace('{ROLE}', currentRole);
+    const body = {
+      system_instruction: { parts: [{ text: sysText }] },
+      contents: chatHistory,
+      generationConfig: { maxOutputTokens: 800, temperature: 0.7 }
+    };
+    const resp = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'No pude obtener respuesta. Intenta de nuevo.';
+    chatHistory.push({ role: 'model', parts: [{ text: reply }] });
+    removeTyping();
+    appendBotMsg(reply);
+  } catch(e) {
+    removeTyping();
+    appendBotMsg('Error de conexión. Verifica tu internet e intenta de nuevo.');
+  }
+
+  isLoading = false;
+  document.getElementById('send-btn').disabled = false;
+  document.getElementById('status-txt').textContent = 'Datos nov–dic 2025 · 1.000 animales';
+}
+
+showWelcome();
+</script>
+</body>
+</html>
